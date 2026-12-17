@@ -1,0 +1,39 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model VaultConfig {
+  id                  String   @id @default("default")
+  salt                String
+  iterations          Int      @default(310000)
+  verifierCiphertext  String
+  verifierIv          String
+  ownerName           String   @default("Lucas Andrade")
+  ownerEmail          String   @default("lucas@kairo.tech")
+  autoLockMinutes     Int      @default(10)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+}
+
+model EncryptedCredential {
+  id         String   @id @default(cuid())
+  ciphertext String
+  iv         String
+  isFavorite Boolean  @default(false)
+  vaultScope String   @default("pessoal")
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+model ActivityLog {
+  id        String   @id @default(cuid())
+  action    String
+  target    String
+  detail    String?
+  createdAt DateTime @default(now())
+}
