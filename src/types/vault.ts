@@ -8,13 +8,34 @@ export type VaultCategory =
 
 export type VaultScope = "pessoal" | "equipe";
 
+export type UserRole = "admin" | "member";
+
 export type NavSection =
   | "overview"
   | "all"
   | "favorites"
   | "team"
   | "generator"
-  | "security";
+  | "security"
+  | "admin";
+
+export interface UserProfile {
+  uid: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  status: "active" | "removed";
+  canAccessTeamVault: boolean;
+  salt: string;
+  iterations: number;
+  verifierCiphertext: string;
+  verifierIv: string;
+  wrappedTeamKey?: string | null;
+  wrappedTeamKeyIv?: string | null;
+  autoLockMinutes?: number;
+  createdAt: string;
+  createdBy?: string;
+}
 
 export interface CredentialPayload {
   title: string;

@@ -1,0 +1,59 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userDoc(uid) {
+      return get(/databases/$(database)/documents/users/$(uid));
+    }
+
+    function isActiveUser() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && userDoc(request.auth.uid).data.status == "active";
+    }
+
+    function isAdmin() {
+      return isActiveUser() && userDoc(request.auth.uid).data.role == "admin";
+    }
+
+    function orgExists() {
+      return exists(/databases/$(database)/documents/meta/org);
+    }
+
+    // Metadata pública mínima para saber se o primeiro Admin já foi criado
+    match /meta/org {
+      allow read: if true;
+      allow create: if isSignedIn() && !orgExists();
+      allow update, delete: if isAdmin();
+    }
+
+    // Perfis e envelopes criptográficos de usuários
+    match /users/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if (isSignedIn() && !orgExists() && request.auth.uid == uid)
+        || isAdmin();
+      allow update, delete: if isAdmin();
+
+      // Credenciais pessoais criptografadas (apenas o próprio usuário ativo)
+      match /credentials/{credId} {
+        allow read, write: if isActiveUser() && request.auth.uid == uid;
+      }
+    }
+
+    // Credenciais compartilhadas da equipe (criptografadas com a chave do time)
+    match /team_credentials/{credId} {
+      allow read, write: if isActiveUser()
+        && (userDoc(request.auth.uid).data.canAccessTeamVault == true || isAdmin());
+    }
+
+    // Histórico de atividades
+    match /activity/{actId} {
+      allow read, create: if isActiveUser();
+      allow update, delete: if isAdmin();
+    }
+  }
+}

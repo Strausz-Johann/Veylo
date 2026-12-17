@@ -8,24 +8,27 @@ import {
   Users,
   Sparkles,
   ShieldCheck,
+  UserCog,
   ExternalLink,
   ChevronsUpDown,
 } from "lucide-react";
 import { KairoIcon, VeyloLogo } from "./VeyloLogo";
-import type { NavSection } from "@/types/vault";
+import type { NavSection, UserRole } from "@/types/vault";
 
 interface SidebarProps {
   activeSection: NavSection;
   onSelectSection: (section: NavSection) => void;
   totalCredentials: number;
   ownerName: string;
+  userRole: UserRole;
   onKairoClick: () => void;
 }
 
-const NAV_ITEMS: {
+const BASE_NAV_ITEMS: {
   id: NavSection;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
+  adminOnly?: boolean;
 }[] = [
   { id: "overview", label: "Visão Geral", icon: Home },
   { id: "all", label: "Todas as Senhas", icon: KeyRound },
@@ -33,6 +36,12 @@ const NAV_ITEMS: {
   { id: "team", label: "Cofres da Equipe", icon: Users },
   { id: "generator", label: "Gerador", icon: Sparkles },
   { id: "security", label: "Monitor de Segurança", icon: ShieldCheck },
+  {
+    id: "admin",
+    label: "Gestão de Equipe",
+    icon: UserCog,
+    adminOnly: true,
+  },
 ];
 
 export function Sidebar({
@@ -40,6 +49,7 @@ export function Sidebar({
   onSelectSection,
   totalCredentials,
   ownerName,
+  userRole,
   onKairoClick,
 }: SidebarProps) {
   const initials = ownerName
@@ -49,6 +59,10 @@ export function Sidebar({
     .map((p) => p[0]?.toUpperCase())
     .join("");
 
+  const visibleNavItems = BASE_NAV_ITEMS.filter(
+    (item) => !item.adminOnly || userRole === "admin"
+  );
+
   return (
     <aside className="w-full lg:w-[268px] shrink-0 glass-panel rounded-[22px] p-5 flex flex-col justify-between lg:min-h-[calc(100vh-40px)]">
       <div>
@@ -57,7 +71,7 @@ export function Sidebar({
         </div>
 
         <nav className="space-y-1.5" aria-label="Navegação principal">
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeSection === item.id;
             return (
@@ -92,6 +106,11 @@ export function Sidebar({
                 {item.id === "all" && (
                   <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-white/[0.08] text-slate-300 font-mono">
                     {totalCredentials}
+                  </span>
+                )}
+                {item.id === "admin" && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#9B5CFF]/25 text-violet-200 border border-[#9B5CFF]/40">
+                    Admin
                   </span>
                 )}
               </button>
@@ -130,7 +149,7 @@ export function Sidebar({
                 {ownerName}
               </p>
               <p className="text-[11px] text-slate-500 truncate">
-                Cofre desbloqueado
+                {userRole === "admin" ? "Administrador" : "Membro da Equipe"}
               </p>
             </div>
           </div>

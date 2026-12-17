@@ -131,3 +131,46 @@ export async function verifyVaultKey(
     return false;
   }
 }
+
+export async function generateTeamKey(): Promise<CryptoKey> {
+  return crypto.subtle.generateKey(
+    { name: "AES-GCM", length: 256 },
+    true,
+    ["encrypt", "decrypt"]
+  );
+}
+
+export async function wrapTeamKey(
+  teamKey: CryptoKey,
+  personalKey: CryptoKey
+): Promise<{ wrappedTeamKey: string; wrappedTeamKeyIv: string }> {
+  const rawBytes = new Uint8Array(await crypto.subtle.exportKey("raw", teamKey));
+  const { ciphertext, iv } = await encryptJson(
+    { raw: toBase64(rawBytes) },
+    personalKey
+  );
+  return {
+    wrappedTeamKey: ciphertext,
+    wrappedTeamKeyIv: iv,
+  };
+}
+
+export async function unwrapTeamKey(
+  wrappedTeamKey: string,
+  wrappedTeamKeyIv: string,
+  personalKey: CryptoKey
+): Promise<CryptoKey> {
+  const { raw } = await decryptJson<{ raw: string }>(
+    wrappedTeamKey,
+    wrappedTeamKeyIv,
+    personalKey
+  );
+  const keyBytes = fromBase64(raw);
+  return crypto.subtle.importKey(
+    "raw",
+    keyBytes,
+    { name: "AES-GCM", length: 256 },
+    true,
+    ["encrypt", "decrypt"]
+  );
+}

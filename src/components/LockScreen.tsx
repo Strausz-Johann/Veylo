@@ -7,125 +7,93 @@ import {
   EyeOff,
   KeyRound,
   Lock,
+  Mail,
   ShieldCheck,
   Sparkles,
   AlertCircle,
   Loader2,
+  User,
+  ExternalLink,
 } from "lucide-react";
 import { VeyloLogo } from "./VeyloLogo";
 import { evaluatePasswordStrength } from "@/lib/password";
 import {
-  createVerifier,
-  deriveVaultKey,
-  generateSaltBase64,
-  PBKDF2_ITERATIONS,
-  verifyVaultKey,
-} from "@/lib/crypto";
-import { vaultStorage } from "@/lib/vault-storage";
-import type { VaultStatusResponse } from "@/types/vault";
+  firebaseVault,
+  translateFirebaseError,
+  type AuthenticatedVaultSession,
+} from "@/lib/firebase-vault";
 
 interface LockScreenProps {
-  vaultStatus: VaultStatusResponse;
-  onUnlock: (params: {
-    key: CryptoKey;
-    ownerName: string;
-    ownerEmail: string;
-    autoLockMinutes: number;
-    loadDemoSeed?: boolean;
-  }) => Promise<void>;
+  orgInitialized: boolean;
+  needsFirebaseSetup?: boolean;
+  onAuthenticated: (
+    session: AuthenticatedVaultSession,
+    options?: { loadDemoSeed?: boolean }
+  ) => Promise<void>;
 }
 
-export function LockScreen({ vaultStatus, onUnlock }: LockScreenProps) {
-  const isSetup = !vaultStatus.initialized;
-  const [ownerName, setOwnerName] = useState("Lucas Andrade");
-  const [masterPassword, setMasterPassword] = useState("");
+export function LockScreen({
+  orgInitialized,
+  needsFirebaseSetup,
+  onAuthenticated,
+}: LockScreenProps) {
+  const [mode, setMode] = useState<"login" | "bootstrap">(
+    orgInitialized ? "login" : "bootstrap"
+  );
+  const [name, setName] = useState("Lucas Andrade");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [includeDemoSeed, setIncludeDemoSeed] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const strength = evaluatePasswordStrength(masterPassword);
+  const isBootstrap = mode === "bootstrap";
+  const strength = evaluatePasswordStrength(password);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
-    if (!masterPassword) {
-      setError("Informe sua Senha Mestra para continuar.");
+    if (!email.trim() || !password) {
+      setError("Informe seu e-mail e sua senha para continuar.");
       return;
     }
 
-    if (isSetup) {
-      if (masterPassword.length < 8) {
-        setError("A Senha Mestra deve ter pelo menos 8 caracteres.");
+    if (isBootstrap) {
+      if (!name.trim()) {
+        setError("Informe o nome do administrador.");
         return;
       }
-      if (masterPassword !== confirmPassword) {
-        setError("As senhas não conferem. Verifique e tente novamente.");
+      if (password.length < 8) {
+        setError("A senha deve ter pelo menos 8 caracteres.");
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError("As senhas não conferem.");
         return;
       }
     }
 
     setLoading(true);
     try {
-      if (isSetup) {
-        const salt = generateSaltBase64(16);
-        const key = await deriveVaultKey(
-          masterPassword,
-          salt,
-          PBKDF2_ITERATIONS
-        );
-        const { verifierCiphertext, verifierIv } = await createVerifier(key);
-
-        await vaultStorage.initVault({
-          salt,
-          iterations: PBKDF2_ITERATIONS,
-          verifierCiphertext,
-          verifierIv,
-          ownerName: ownerName.trim() || "Lucas Andrade",
-          ownerEmail: "lucas@kairo.tech",
-          autoLockMinutes: 10,
+      if (isBootstrap) {
+        const session = await firebaseVault.bootstrapAdmin({
+          name: name.trim(),
+          email: email.trim(),
+          password,
         });
-
-        await onUnlock({
-          key,
-          ownerName: ownerName.trim() || "Lucas Andrade",
-          ownerEmail: "lucas@kairo.tech",
-          autoLockMinutes: 10,
-          loadDemoSeed: includeDemoSeed,
+        await onAuthenticated(session, { loadDemoSeed: includeDemoSeed });
+      } else {
+        const session = await firebaseVault.loginMember({
+          email: email.trim(),
+          password,
         });
-      } else if (vaultStatus.config) {
-        const key = await deriveVaultKey(
-          masterPassword,
-          vaultStatus.config.salt,
-          vaultStatus.config.iterations
-        );
-        const valid = await verifyVaultKey(
-          key,
-          vaultStatus.config.verifierCiphertext,
-          vaultStatus.config.verifierIv
-        );
-
-        if (!valid) {
-          setError("Senha Mestra incorreta. Nenhuma chave foi liberada.");
-          setLoading(false);
-          return;
-        }
-
-        await onUnlock({
-          key,
-          ownerName: vaultStatus.config.ownerName,
-          ownerEmail: vaultStatus.config.ownerEmail,
-          autoLockMinutes: vaultStatus.config.autoLockMinutes,
-        });
+        await onAuthenticated(session);
       }
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Erro inesperado ao abrir o cofre."
-      );
+      setError(translateFirebaseError(err));
       setLoading(false);
     }
   };
@@ -136,9 +104,8 @@ export function LockScreen({ vaultStatus, onUnlock }: LockScreenProps) {
         initial={{ opacity: 0, y: 18, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.35, ease: "easeOut" }}
-        className="w-full max-w-[460px] glass-panel rounded-[24px] p-7 sm:p-9 relative overflow-hidden"
+        className="w-full max-w-[468px] glass-panel rounded-[24px] p-7 sm:p-9 relative overflow-hidden"
       >
-        {/* Top violet highlight bar */}
         <div
           className="absolute top-0 inset-x-0 h-[2px] opacity-80"
           style={{
@@ -147,50 +114,93 @@ export function LockScreen({ vaultStatus, onUnlock }: LockScreenProps) {
           }}
         />
 
-        <div className="flex flex-col items-center text-center mb-7">
+        <div className="flex flex-col items-center text-center mb-6">
           <VeyloLogo size="lg" />
           <h1 className="mt-6 text-xl font-semibold text-white tracking-tight">
-            {isSetup ? "Configure sua Senha Mestra" : "Desbloqueie seu Cofre"}
+            {isBootstrap
+              ? "Criar Conta Administrador"
+              : "Acesse seu Cofre Veylo"}
           </h1>
           <p className="mt-2 text-sm text-slate-400 leading-relaxed max-w-sm">
-            {isSetup
-              ? "Sua Senha Mestra deriva a chave AES-256 localmente no navegador. O servidor nunca tem acesso a ela."
-              : `Olá, ${vaultStatus.config?.ownerName ?? "Lucas Andrade"}. Digite sua Senha Mestra para descriptografar suas credenciais localmente.`}
+            {isBootstrap
+              ? "Configure o primeiro Administrador da organização. Depois, você poderá criar e remover acessos da equipe no painel."
+              : "Entre com seu e-mail e senha individuais. Sua chave AES-256 é derivada localmente no navegador."}
           </p>
         </div>
 
+        {needsFirebaseSetup && (
+          <div className="mb-5 rounded-xl bg-amber-500/12 border border-amber-500/30 p-3.5 text-xs text-amber-100 space-y-1.5">
+            <p className="font-semibold">
+              Ative Authentication e Firestore no Firebase Console
+            </p>
+            <p className="text-amber-200/80">
+              No projeto <strong>veylo-cofre-2026</strong>, habilite{" "}
+              <strong>Authentication → E-mail/Senha</strong> e crie o banco{" "}
+              <strong>Cloud Firestore</strong> para começar.
+            </p>
+            <a
+              href="https://console.firebase.google.com/project/veylo-cofre-2026/overview"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 text-amber-200 underline hover:text-white"
+            >
+              Abrir Firebase Console
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          </div>
+        )}
+
         <form onSubmit={handleSubmit} className="space-y-4">
-          {isSetup && (
+          {isBootstrap && (
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                Seu nome no cofre
+                Nome do Administrador
               </label>
-              <input
-                type="text"
-                value={ownerName}
-                onChange={(e) => setOwnerName(e.target.value)}
-                placeholder="Ex.: Lucas Andrade"
-                className="w-full rounded-xl bg-[#0D0F15]/80 border border-white/10 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[#9B5CFF]/70 focus:ring-2 focus:ring-[#9B5CFF]/20 transition"
-              />
+              <div className="relative">
+                <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Ex.: Lucas Andrade"
+                  className="w-full rounded-xl bg-[#0D0F15]/80 border border-white/10 pl-10 pr-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[#9B5CFF]/70 focus:ring-2 focus:ring-[#9B5CFF]/20 transition"
+                />
+              </div>
             </div>
           )}
 
           <div>
             <label className="block text-xs font-medium text-slate-300 mb-1.5">
-              Senha Mestra
+              E-mail corporativo
+            </label>
+            <div className="relative">
+              <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="nome@kairo.tech"
+                autoFocus
+                className="w-full rounded-xl bg-[#0D0F15]/80 border border-white/10 pl-10 pr-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[#9B5CFF]/70 focus:ring-2 focus:ring-[#9B5CFF]/20 transition"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1.5">
+              {isBootstrap ? "Senha Mestra do Admin" : "Sua Senha"}
             </label>
             <div className="relative">
               <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type={showPassword ? "text" : "password"}
-                value={masterPassword}
-                onChange={(e) => setMasterPassword(e.target.value)}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
                 placeholder={
-                  isSetup
+                  isBootstrap
                     ? "Crie uma senha forte (mín. 8 caracteres)"
-                    : "Digite sua Senha Mestra"
+                    : "Digite sua senha de acesso"
                 }
-                autoFocus
                 className="w-full rounded-xl bg-[#0D0F15]/80 border border-white/10 pl-10 pr-10 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[#9B5CFF]/70 focus:ring-2 focus:ring-[#9B5CFF]/20 transition"
               />
               <button
@@ -207,7 +217,7 @@ export function LockScreen({ vaultStatus, onUnlock }: LockScreenProps) {
               </button>
             </div>
 
-            {isSetup && masterPassword.length > 0 && (
+            {isBootstrap && password.length > 0 && (
               <div className="mt-2.5">
                 <div className="grid grid-cols-5 gap-1.5">
                   {[1, 2, 3, 4, 5].map((seg) => (
@@ -234,11 +244,11 @@ export function LockScreen({ vaultStatus, onUnlock }: LockScreenProps) {
             )}
           </div>
 
-          {isSetup && (
+          {isBootstrap && (
             <>
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                  Confirmar Senha Mestra
+                  Confirmar Senha
                 </label>
                 <div className="relative">
                   <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -246,7 +256,7 @@ export function LockScreen({ vaultStatus, onUnlock }: LockScreenProps) {
                     type={showPassword ? "text" : "password"}
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Repita a Senha Mestra"
+                    placeholder="Repita sua senha"
                     className="w-full rounded-xl bg-[#0D0F15]/80 border border-white/10 pl-10 pr-4 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[#9B5CFF]/70 focus:ring-2 focus:ring-[#9B5CFF]/20 transition"
                   />
                 </div>
@@ -265,8 +275,8 @@ export function LockScreen({ vaultStatus, onUnlock }: LockScreenProps) {
                     Popular com credenciais de demonstração
                   </span>
                   <span className="text-slate-400 block mt-0.5">
-                    Cria 8 credenciais fictícias (AWS, GitHub, Stripe com 2FA) já
-                    criptografadas com sua chave para testar imediatamente.
+                    Cria 8 credenciais fictícias já criptografadas (incluindo
+                    AWS, GitHub e Stripe com 2FA).
                   </span>
                 </div>
               </label>
@@ -274,8 +284,8 @@ export function LockScreen({ vaultStatus, onUnlock }: LockScreenProps) {
           )}
 
           {error && (
-            <div className="flex items-center gap-2 rounded-xl bg-rose-500/12 border border-rose-500/30 px-3.5 py-2.5 text-xs text-rose-200">
-              <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+            <div className="flex items-start gap-2 rounded-xl bg-rose-500/12 border border-rose-500/30 px-3.5 py-2.5 text-xs text-rose-200">
+              <AlertCircle className="w-4 h-4 shrink-0 text-rose-400 mt-0.5" />
               <span>{error}</span>
             </div>
           )}
@@ -288,20 +298,35 @@ export function LockScreen({ vaultStatus, onUnlock }: LockScreenProps) {
             {loading ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                {isSetup
-                  ? "Derivando chave AES-256..."
-                  : "Verificando chave local..."}
+                {isBootstrap
+                  ? "Criando Admin e chaves AES-256..."
+                  : "Autenticando e derivando chave..."}
               </>
             ) : (
               <>
                 <ShieldCheck className="w-4 h-4" />
-                {isSetup ? "Criar Cofre Inteligente" : "Desbloquear Cofre"}
+                {isBootstrap ? "Criar Conta Administrador" : "Entrar no Cofre"}
               </>
             )}
           </button>
         </form>
 
-        <div className="mt-6 pt-5 border-t border-white/[0.07] flex items-center justify-between text-[11px] text-slate-400">
+        <div className="mt-4 text-center">
+          <button
+            type="button"
+            onClick={() => {
+              setError(null);
+              setMode(isBootstrap ? "login" : "bootstrap");
+            }}
+            className="text-xs text-slate-400 hover:text-violet-300 transition cursor-pointer"
+          >
+            {isBootstrap
+              ? "Já tem conta cadastrada? Entrar com e-mail e senha"
+              : "Primeiro acesso da empresa? Configurar Administrador"}
+          </button>
+        </div>
+
+        <div className="mt-5 pt-4 border-t border-white/[0.07] flex items-center justify-between text-[11px] text-slate-400">
           <span className="inline-flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-[#9B5CFF]" />
             Zero-Knowledge E2E

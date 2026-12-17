@@ -9,29 +9,33 @@ import { DashboardView } from "@/components/DashboardView";
 import { CredentialsView } from "@/components/CredentialsView";
 import { GeneratorView } from "@/components/GeneratorView";
 import { SecurityMonitorView } from "@/components/SecurityMonitorView";
+import { TeamAdminView } from "@/components/TeamAdminView";
 import { CredentialModal } from "@/components/CredentialModal";
 import { SearchPalette } from "@/components/SearchPalette";
 import { ToastBanner, type ToastMessage } from "@/components/ToastBanner";
-import { decryptJson, encryptJson } from "@/lib/crypto";
 import { DEMO_CREDENTIALS } from "@/lib/seed-data";
-import { vaultStorage } from "@/lib/vault-storage";
+import {
+  firebaseVault,
+  type AuthenticatedVaultSession,
+} from "@/lib/firebase-vault";
 import type {
   ActivityItem,
   CredentialPayload,
   DecryptedCredential,
-  EncryptedCredentialRecord,
   NavSection,
   VaultScope,
-  VaultStatusResponse,
 } from "@/types/vault";
 
 export default function HomePage() {
-  const [vaultStatus, setVaultStatus] = useState<VaultStatusResponse | null>(
+  const [bootState, setBootState] = useState<{
+    checked: boolean;
+    orgInitialized: boolean;
+    needsFirebaseSetup?: boolean;
+  }>({ checked: false, orgInitialized: false });
+
+  const [session, setSession] = useState<AuthenticatedVaultSession | null>(
     null
   );
-  const [vaultKey, setVaultKey] = useState<CryptoKey | null>(null);
-  const [ownerName, setOwnerName] = useState("Lucas Andrade");
-  const [autoLockMinutes, setAutoLockMinutes] = useState(10);
 
   const [credentials, setCredentials] = useState<DecryptedCredential[]>([]);
   const [activities, setActivities] = useState<ActivityItem[]>([]);
@@ -56,117 +60,92 @@ export default function HomePage() {
     (text: string, type: ToastMessage["type"] = "success") => {
       setToast({ id: Date.now(), text, type });
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = setTimeout(() => setToast(null), 3200);
+      toastTimerRef.current = setTimeout(() => setToast(null), 3500);
     },
     []
   );
 
-  const fetchVaultStatus = useCallback(async () => {
-    const data = await vaultStorage.getVaultStatus();
-    setVaultStatus(data);
+  const checkOrg = useCallback(async () => {
+    const res = await firebaseVault.checkOrgInitialized();
+    setBootState({
+      checked: true,
+      orgInitialized: res.initialized,
+      needsFirebaseSetup: res.needsFirebaseSetup,
+    });
   }, []);
 
   useEffect(() => {
-    fetchVaultStatus();
-  }, [fetchVaultStatus]);
+    checkOrg();
+  }, [checkOrg]);
 
   const fetchActivities = useCallback(async () => {
-    const list = await vaultStorage.listActivities();
-    setActivities(list);
+    try {
+      const list = await firebaseVault.listActivities();
+      setActivities(list);
+    } catch {
+      // ignore
+    }
   }, []);
 
   const logActivity = useCallback(
     async (action: string, target: string, detail?: string) => {
-      await vaultStorage.logActivity(action, target, detail);
+      await firebaseVault.logActivity(action, target, detail);
       await fetchActivities();
     },
     [fetchActivities]
   );
 
-  const loadAndDecryptCredentials = useCallback(async (key: CryptoKey) => {
-    const records: EncryptedCredentialRecord[] =
-      await vaultStorage.listCredentials();
-
-    const decrypted: DecryptedCredential[] = [];
-    for (const rec of records) {
-      try {
-        const payload = await decryptJson<CredentialPayload>(
-          rec.ciphertext,
-          rec.iv,
-          key
-        );
-        decrypted.push({
-          ...payload,
-          id: rec.id,
-          isFavorite: rec.isFavorite,
-          vaultScope: rec.vaultScope === "equipe" ? "equipe" : "pessoal",
-          createdAt: rec.createdAt,
-          updatedAt: rec.updatedAt,
-        });
-      } catch (err) {
-        console.error("Falha ao descriptografar registro:", rec.id, err);
-      }
-    }
-    setCredentials(decrypted);
-  }, []);
+  const refreshCredentials = useCallback(
+    async (activeSession: AuthenticatedVaultSession) => {
+      const decrypted = await firebaseVault.loadAllCredentials(activeSession);
+      setCredentials(decrypted);
+    },
+    []
+  );
 
   const seedDemoCredentials = useCallback(
-    async (key: CryptoKey) => {
-      const encryptedItems = await Promise.all(
-        DEMO_CREDENTIALS.map(async (item) => {
-          const { ciphertext, iv } = await encryptJson(item.payload, key);
-          return {
-            ciphertext,
-            iv,
-            isFavorite: item.isFavorite,
-            vaultScope: item.vaultScope,
-          };
-        })
-      );
-
-      await vaultStorage.bulkImportCredentials(encryptedItems);
-      await loadAndDecryptCredentials(key);
+    async (activeSession: AuthenticatedVaultSession) => {
+      for (const item of DEMO_CREDENTIALS) {
+        await firebaseVault.saveCredential(activeSession, {
+          payload: item.payload,
+          isFavorite: item.isFavorite,
+          vaultScope: item.vaultScope,
+        });
+      }
+      await refreshCredentials(activeSession);
       await logActivity(
         "Dados de demonstração importados",
-        `${encryptedItems.length} credenciais`
+        `${DEMO_CREDENTIALS.length} credenciais`
       );
       showToast("8 credenciais de demonstração criptografadas e salvas.");
     },
-    [loadAndDecryptCredentials, logActivity, showToast]
+    [logActivity, refreshCredentials, showToast]
   );
 
-  const handleUnlock = useCallback(
-    async (params: {
-      key: CryptoKey;
-      ownerName: string;
-      ownerEmail: string;
-      autoLockMinutes: number;
-      loadDemoSeed?: boolean;
-    }) => {
-      setVaultKey(params.key);
-      setOwnerName(params.ownerName);
-      setAutoLockMinutes(params.autoLockMinutes);
-      await fetchVaultStatus();
-
-      if (params.loadDemoSeed) {
-        await seedDemoCredentials(params.key);
+  const handleAuthenticated = useCallback(
+    async (
+      newSession: AuthenticatedVaultSession,
+      options?: { loadDemoSeed?: boolean }
+    ) => {
+      setSession(newSession);
+      setBootState({ checked: true, orgInitialized: true });
+      if (options?.loadDemoSeed) {
+        await seedDemoCredentials(newSession);
       } else {
-        await loadAndDecryptCredentials(params.key);
+        await refreshCredentials(newSession);
       }
       await fetchActivities();
     },
-    [
-      fetchActivities,
-      fetchVaultStatus,
-      loadAndDecryptCredentials,
-      seedDemoCredentials,
-    ]
+    [fetchActivities, refreshCredentials, seedDemoCredentials]
   );
 
   const handleLock = useCallback(
-    (reason?: string) => {
-      setVaultKey(null);
+    async (reason?: string) => {
+      await firebaseVault.logoutMember();
+      setSession(null);
       setCredentials([]);
+      setActivities([]);
+      setActiveSection("overview");
       setPaletteOpen(false);
       setModalOpen(false);
       setEditingCredential(null);
@@ -180,9 +159,10 @@ export default function HomePage() {
 
   // Auto-lock on inactivity
   useEffect(() => {
-    if (!vaultKey) return;
+    if (!session) return;
     let timer: ReturnType<typeof setTimeout>;
-    const timeoutMs = Math.max(1, autoLockMinutes) * 60 * 1000;
+    const minutes = session.profile.autoLockMinutes ?? 10;
+    const timeoutMs = Math.max(1, minutes) * 60 * 1000;
 
     const resetTimer = () => {
       clearTimeout(timer);
@@ -199,11 +179,11 @@ export default function HomePage() {
       clearTimeout(timer);
       events.forEach((ev) => window.removeEventListener(ev, resetTimer));
     };
-  }, [vaultKey, autoLockMinutes, handleLock]);
+  }, [session, handleLock]);
 
   // Global Ctrl+K shortcut
   useEffect(() => {
-    if (!vaultKey) return;
+    if (!session) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -214,7 +194,7 @@ export default function HomePage() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [vaultKey]);
+  }, [session]);
 
   const handleCopySecret = useCallback(
     async (value: string, label: string, target: string) => {
@@ -243,11 +223,10 @@ export default function HomePage() {
                 await navigator.clipboard.writeText("");
               }
             } catch {
-              // Fallback if clipboard read permission is restricted
               try {
                 await navigator.clipboard.writeText("");
               } catch {
-                // Ignore if document is not focused
+                // ignore
               }
             }
             lastCopiedRef.current = null;
@@ -266,44 +245,32 @@ export default function HomePage() {
     isFavorite: boolean;
     vaultScope: VaultScope;
   }) => {
-    if (!vaultKey) return;
-    const { ciphertext, iv } = await encryptJson(data.payload, vaultKey);
-
-    if (data.id) {
-      await vaultStorage.updateCredential(data.id, {
-        ciphertext,
-        iv,
-        isFavorite: data.isFavorite,
-        vaultScope: data.vaultScope,
-      });
-      await loadAndDecryptCredentials(vaultKey);
-      await logActivity("Credencial atualizada", data.payload.title);
-      showToast(`"${data.payload.title}" atualizada e criptografada.`);
-    } else {
-      await vaultStorage.createCredential({
-        ciphertext,
-        iv,
-        isFavorite: data.isFavorite,
-        vaultScope: data.vaultScope,
-      });
-      await loadAndDecryptCredentials(vaultKey);
-      await logActivity("Credencial criada", data.payload.title);
-      showToast(`"${data.payload.title}" salva no cofre.`);
-    }
+    if (!session) return;
+    await firebaseVault.saveCredential(session, data);
+    await refreshCredentials(session);
+    await logActivity(
+      data.id ? "Credencial atualizada" : "Credencial criada",
+      data.payload.title
+    );
+    showToast(
+      data.id
+        ? `"${data.payload.title}" atualizada e criptografada.`
+        : `"${data.payload.title}" salva no cofre.`
+    );
   };
 
   const handleDeleteCredential = async (id: string, title: string) => {
-    if (!vaultKey) return;
-    await vaultStorage.deleteCredential(id);
-    await loadAndDecryptCredentials(vaultKey);
+    if (!session) return;
+    await firebaseVault.deleteCredential(session, id);
+    await refreshCredentials(session);
     await logActivity("Credencial excluída", title);
     showToast(`"${title}" removida do cofre.`);
   };
 
   const handleToggleFavorite = async (cred: DecryptedCredential) => {
-    if (!vaultKey) return;
+    if (!session) return;
     const nextFav = !cred.isFavorite;
-    await vaultStorage.updateCredential(cred.id, { isFavorite: nextFav });
+    await firebaseVault.toggleFavorite(session, cred.id, nextFav);
     setCredentials((prev) =>
       prev.map((c) => (c.id === cred.id ? { ...c, isFavorite: nextFav } : c))
     );
@@ -326,21 +293,25 @@ export default function HomePage() {
     );
   }, [credentials, searchQuery]);
 
-  if (!vaultStatus) {
+  if (!bootState.checked) {
     return (
       <div className="min-h-screen veylo-ambient-bg flex items-center justify-center">
         <div className="flex items-center gap-3 text-slate-300 text-sm">
           <Loader2 className="w-5 h-5 animate-spin text-[#9B5CFF]" />
-          <span>Inicializando Veylo Cofre Inteligente...</span>
+          <span>Conectando ao Veylo Cofre Inteligente...</span>
         </div>
       </div>
     );
   }
 
-  if (!vaultKey) {
+  if (!session) {
     return (
       <>
-        <LockScreen vaultStatus={vaultStatus} onUnlock={handleUnlock} />
+        <LockScreen
+          orgInitialized={bootState.orgInitialized}
+          needsFirebaseSetup={bootState.needsFirebaseSetup}
+          onAuthenticated={handleAuthenticated}
+        />
         <ToastBanner
           toast={toast}
           clipboardSecondsLeft={clipboardSecondsLeft}
@@ -372,7 +343,8 @@ export default function HomePage() {
             setSearchQuery("");
           }}
           totalCredentials={credentials.length}
-          ownerName={ownerName}
+          ownerName={session.profile.name}
+          userRole={session.profile.role}
           onKairoClick={() =>
             showToast(
               "Ecossistema Kairo: configure a URL do seu Kairo Chamados para SSO direto.",
@@ -387,7 +359,7 @@ export default function HomePage() {
             onSearchChange={setSearchQuery}
             onOpenPalette={() => setPaletteOpen(true)}
             onNewCredential={openNewModal}
-            onLock={() => handleLock("Cofre bloqueado com segurança.")}
+            onLock={() => handleLock("Cofre bloqueado e sessão encerrada.")}
           />
 
           {effectiveSection === "overview" && (
@@ -398,14 +370,14 @@ export default function HomePage() {
               onEditCredential={openEditModal}
               onNewCredential={openNewModal}
               onNavigate={setActiveSection}
-              onLoadDemoSeed={() => vaultKey && seedDemoCredentials(vaultKey)}
+              onLoadDemoSeed={() => seedDemoCredentials(session)}
             />
           )}
 
           {effectiveSection === "all" && (
             <CredentialsView
               title="Todas as Senhas"
-              subtitle="Credenciais descriptografadas localmente na memória do navegador."
+              subtitle="Credenciais pessoais e da equipe descriptografadas localmente no navegador."
               credentials={filteredBySearch}
               searchQuery={searchQuery}
               onCopySecret={handleCopySecret}
@@ -431,7 +403,11 @@ export default function HomePage() {
           {effectiveSection === "team" && (
             <CredentialsView
               title="Cofres da Equipe"
-              subtitle="Credenciais compartilhadas do ecossistema Kairo & infraestrutura."
+              subtitle={
+                session.profile.canAccessTeamVault
+                  ? "Credenciais compartilhadas do ecossistema Kairo & infraestrutura."
+                  : "Seu perfil não possui permissão para o Cofre da Equipe. Solicite ao Administrador."
+              }
               credentials={filteredBySearch.filter(
                 (c) => c.vaultScope === "equipe"
               )}
@@ -452,6 +428,10 @@ export default function HomePage() {
               credentials={credentials}
               onEditCredential={openEditModal}
             />
+          )}
+
+          {effectiveSection === "admin" && session.profile.role === "admin" && (
+            <TeamAdminView session={session} onNotify={showToast} />
           )}
         </main>
       </div>
