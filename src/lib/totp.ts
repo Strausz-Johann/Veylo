@@ -83,3 +83,48 @@ export function formatTotpCode(code: string): string {
   }
   return code;
 }
+
+export function generateTotpSecret(length = 32): string {
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
+  let secret = "";
+  for (let i = 0; i < length; i++) {
+    secret += BASE32_ALPHABET[bytes[i] % BASE32_ALPHABET.length];
+  }
+  return secret;
+}
+
+export function buildOtpAuthUri(
+  accountLabel: string,
+  secret: string,
+  issuer = "Veylo"
+): string {
+  const label = encodeURIComponent(`${issuer}:${accountLabel}`);
+  const encodedIssuer = encodeURIComponent(issuer);
+  const cleaned = cleanBase32(secret);
+  return `otpauth://totp/${label}?secret=${cleaned}&issuer=${encodedIssuer}&algorithm=SHA1&digits=6&period=30`;
+}
+
+export async function verifyTotpCode(
+  secret: string,
+  inputCode: string,
+  window = 1,
+  period = 30
+): Promise<boolean> {
+  const normalized = inputCode.replace(/\s+/g, "").trim();
+  if (!/^\d{6}$/.test(normalized)) return false;
+
+  const now = Date.now();
+  for (let offset = -window; offset <= window; offset++) {
+    const candidate = await generateTotpCode(
+      secret,
+      period,
+      6,
+      now + offset * period * 1000
+    );
+    if (candidate === normalized) {
+      return true;
+    }
+  }
+  return false;
+}

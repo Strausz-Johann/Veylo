@@ -147,6 +147,16 @@ export function TeamAdminView({ session, onNotify }: TeamAdminViewProps) {
     }
   };
 
+  const handleReset2FA = async (target: UserProfile) => {
+    try {
+      await firebaseVault.adminResetUserTotp(target);
+      onNotify(`2FA de "${target.name}" redefinido com sucesso.`);
+      await loadUsers();
+    } catch (err) {
+      onNotify(translateFirebaseError(err), "warning");
+    }
+  };
+
   const copyCredentials = async (text: string) => {
     await navigator.clipboard.writeText(text);
     onNotify("Credenciais de acesso copiadas para enviar ao usuário.");
@@ -385,6 +395,11 @@ export function TeamAdminView({ session, onNotify }: TeamAdminViewProps) {
                               </>
                             )}
                           </span>
+                          {user.totpEnabled && (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                              2FA
+                            </span>
+                          )}
                           {isSelf && (
                             <span className="text-[10px] text-emerald-300 font-medium">
                               (Você)
@@ -398,7 +413,16 @@ export function TeamAdminView({ session, onNotify }: TeamAdminViewProps) {
                     </div>
 
                     {!isSelf && (
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex items-center gap-2 flex-wrap shrink-0">
+                        {user.totpEnabled && (
+                          <button
+                            type="button"
+                            onClick={() => handleReset2FA(user)}
+                            className="px-2.5 py-1.5 rounded-lg bg-amber-500/12 hover:bg-amber-500/22 border border-amber-500/30 text-xs font-medium text-amber-200 transition cursor-pointer"
+                          >
+                            Resetar 2FA
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => handleToggleRole(user)}

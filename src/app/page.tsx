@@ -10,6 +10,7 @@ import { CredentialsView } from "@/components/CredentialsView";
 import { GeneratorView } from "@/components/GeneratorView";
 import { SecurityMonitorView } from "@/components/SecurityMonitorView";
 import { TeamAdminView } from "@/components/TeamAdminView";
+import { Account2FAModal } from "@/components/Account2FAModal";
 import { CredentialModal } from "@/components/CredentialModal";
 import { SearchPalette } from "@/components/SearchPalette";
 import { ToastBanner, type ToastMessage } from "@/components/ToastBanner";
@@ -46,6 +47,7 @@ export default function HomePage() {
   const [editingCredential, setEditingCredential] =
     useState<DecryptedCredential | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [twoFAModalOpen, setTwoFAModalOpen] = useState(false);
 
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [clipboardSecondsLeft, setClipboardSecondsLeft] = useState(0);
@@ -345,6 +347,8 @@ export default function HomePage() {
           totalCredentials={credentials.length}
           ownerName={session.profile.name}
           userRole={session.profile.role}
+          totpEnabled={Boolean(session.profile.totpEnabled)}
+          onOpen2FA={() => setTwoFAModalOpen(true)}
           onKairoClick={() =>
             showToast(
               "Ecossistema Kairo: configure a URL do seu Kairo Chamados para SSO direto.",
@@ -450,6 +454,18 @@ export default function HomePage() {
         onClose={() => setPaletteOpen(false)}
         onCopySecret={handleCopySecret}
         onEditCredential={openEditModal}
+      />
+
+      <Account2FAModal
+        isOpen={twoFAModalOpen}
+        session={session}
+        onClose={() => setTwoFAModalOpen(false)}
+        onProfileUpdated={(updatedProfile) =>
+          setSession((prev) =>
+            prev ? { ...prev, profile: updatedProfile } : null
+          )
+        }
+        onNotify={showToast}
       />
 
       <ToastBanner toast={toast} clipboardSecondsLeft={clipboardSecondsLeft} />

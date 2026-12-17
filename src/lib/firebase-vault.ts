@@ -29,6 +29,7 @@ import {
   verifyVaultKey,
   wrapTeamKey,
 } from "./crypto";
+import { verifyTotpCode } from "./totp";
 import type {
   ActivityItem,
   CredentialPayload,
@@ -43,6 +44,10 @@ export interface AuthenticatedVaultSession {
   personalKey: CryptoKey;
   teamKey: CryptoKey | null;
 }
+
+export type LoginResult =
+  | { status: "authenticated"; session: AuthenticatedVaultSession }
+  | { status: "totp_required"; pendingSession: AuthenticatedVaultSession };
 
 export function translateFirebaseError(err: unknown): string {
   const code =
@@ -162,7 +167,7 @@ export const firebaseVault = {
   async loginMember(input: {
     email: string;
     password: string;
-  }): Promise<AuthenticatedVaultSession> {
+  }): Promise<LoginResult> {
     const auth = getFirebaseAuth();
     const db = getFirebaseDb();
 
@@ -220,7 +225,85 @@ export const firebaseVault = {
       }
     }
 
-    return { profile, personalKey, teamKey };
+    const session: AuthenticatedVaultSession = {
+      profile,
+      personalKey,
+      teamKey,
+    };
+
+    if (
+      profile.totpEnabled &&
+      profile.encryptedLoginTotpSecret &&
+      profile.encryptedLoginTotpIv
+    ) {
+      return { status: "totp_required", pendingSession: session };
+    }
+
+    return { status: "authenticated", session };
+  },
+
+  async verifyLoginTotp(
+    pendingSession: AuthenticatedVaultSession,
+    code: string
+  ): Promise<AuthenticatedVaultSession> {
+    const { profile, personalKey } = pendingSession;
+    if (!profile.encryptedLoginTotpSecret || !profile.encryptedLoginTotpIv) {
+      throw new Error("Configuração 2FA não encontrada para esta conta.");
+    }
+
+    const { secret } = await decryptJson<{ secret: string }>(
+      profile.encryptedLoginTotpSecret,
+      profile.encryptedLoginTotpIv,
+      personalKey
+    );
+
+    const valid = await verifyTotpCode(secret, code, 1);
+    if (!valid) {
+      throw new Error("Código 2FA inválido ou expirado. Tente novamente.");
+    }
+
+    await this.logActivity("Login verificado com 2FA", profile.name);
+    return pendingSession;
+  },
+
+  async enableAccountTotp(
+    session: AuthenticatedVaultSession,
+    secret: string
+  ): Promise<UserProfile> {
+    const db = getFirebaseDb();
+    const { ciphertext, iv } = await encryptJson({ secret }, session.personalKey);
+    const patch = {
+      totpEnabled: true,
+      encryptedLoginTotpSecret: ciphertext,
+      encryptedLoginTotpIv: iv,
+    };
+    await updateDoc(doc(db, "users", session.profile.uid), patch);
+    await this.logActivity("2FA ativado na conta", session.profile.name);
+    return { ...session.profile, ...patch };
+  },
+
+  async disableAccountTotp(
+    session: AuthenticatedVaultSession
+  ): Promise<UserProfile> {
+    const db = getFirebaseDb();
+    const patch = {
+      totpEnabled: false,
+      encryptedLoginTotpSecret: null,
+      encryptedLoginTotpIv: null,
+    };
+    await updateDoc(doc(db, "users", session.profile.uid), patch);
+    await this.logActivity("2FA desativado na conta", session.profile.name);
+    return { ...session.profile, ...patch };
+  },
+
+  async adminResetUserTotp(target: UserProfile): Promise<void> {
+    const db = getFirebaseDb();
+    await updateDoc(doc(db, "users", target.uid), {
+      totpEnabled: false,
+      encryptedLoginTotpSecret: null,
+      encryptedLoginTotpIv: null,
+    });
+    await this.logActivity("2FA redefinido pelo Admin", target.name);
   },
 
   async logoutMember(): Promise<void> {

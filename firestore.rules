@@ -36,7 +36,13 @@ service cloud.firestore {
       allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
       allow create: if (isSignedIn() && !orgExists() && request.auth.uid == uid)
         || isAdmin();
-      allow update, delete: if isAdmin();
+      allow update: if isAdmin() || (
+        isActiveUser()
+        && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['totpEnabled', 'encryptedLoginTotpSecret', 'encryptedLoginTotpIv'])
+      );
+      allow delete: if isAdmin();
 
       // Credenciais pessoais criptografadas (apenas o próprio usuário ativo)
       match /credentials/{credId} {

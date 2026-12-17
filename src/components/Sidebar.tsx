@@ -21,6 +21,8 @@ interface SidebarProps {
   totalCredentials: number;
   ownerName: string;
   userRole: UserRole;
+  totpEnabled: boolean;
+  onOpen2FA: () => void;
   onKairoClick: () => void;
 }
 
@@ -50,6 +52,8 @@ export function Sidebar({
   totalCredentials,
   ownerName,
   userRole,
+  totpEnabled,
+  onOpen2FA,
   onKairoClick,
 }: SidebarProps) {
   const initials = ownerName
@@ -135,8 +139,13 @@ export function Sidebar({
           <ExternalLink className="w-3.5 h-3.5 text-slate-400 group-hover:text-white shrink-0 transition" />
         </button>
 
-        {/* User profile */}
-        <div className="flex items-center justify-between px-2 py-1.5 rounded-xl hover:bg-white/[0.03] transition">
+        {/* User profile + 2FA button */}
+        <button
+          type="button"
+          onClick={onOpen2FA}
+          title="Configurar Autenticação em 2 Fatores (2FA)"
+          className="w-full flex items-center justify-between px-2 py-2 rounded-xl hover:bg-white/[0.05] transition cursor-pointer text-left"
+        >
           <div className="flex items-center gap-3 min-w-0">
             <div className="relative shrink-0">
               <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#9B5CFF] to-[#38BDF8] flex items-center justify-center text-xs font-bold text-white shadow-inner">
@@ -148,13 +157,24 @@ export function Sidebar({
               <p className="text-[13.5px] font-medium text-slate-100 truncate">
                 {ownerName}
               </p>
-              <p className="text-[11px] text-slate-500 truncate">
-                {userRole === "admin" ? "Administrador" : "Membro da Equipe"}
-              </p>
+              <div className="flex items-center gap-1.5 mt-0.5">
+                <span className="text-[11px] text-slate-500 truncate">
+                  {userRole === "admin" ? "Admin" : "Membro"}
+                </span>
+                <span
+                  className={`text-[9.5px] font-semibold px-1.5 py-0.5 rounded-md ${
+                    totpEnabled
+                      ? "bg-emerald-500/20 text-emerald-300"
+                      : "bg-amber-500/15 text-amber-300"
+                  }`}
+                >
+                  {totpEnabled ? "2FA Ativo" : "Ativar 2FA"}
+                </span>
+              </div>
             </div>
           </div>
           <ChevronsUpDown className="w-4 h-4 text-slate-500 shrink-0" />
-        </div>
+        </button>
       </div>
     </aside>
   );

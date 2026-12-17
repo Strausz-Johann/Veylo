@@ -32,6 +32,9 @@ export interface UserProfile {
   verifierIv: string;
   wrappedTeamKey?: string | null;
   wrappedTeamKeyIv?: string | null;
+  totpEnabled?: boolean;
+  encryptedLoginTotpSecret?: string | null;
+  encryptedLoginTotpIv?: string | null;
   autoLockMinutes?: number;
   createdAt: string;
   createdBy?: string;
